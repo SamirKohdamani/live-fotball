@@ -1,4 +1,4 @@
-import { LEAGUES, scoreboardUrl, summaryUrl, parseScoreboard, parseSummary, freshEvents, headline, NOTIFY, STATS } from "./espn.js";
+import { LEAGUES, scoreboardUrl, summaryUrl, parseScoreboard, parseSummary, freshEvents, headline, NOTIFY, STATS, findTip, tipHit } from "./espn.js";
 
 {
 const $ = id => document.getElementById(id);
@@ -12,7 +12,8 @@ const S = {
   filter: "all", day: 0, sel: null,
   lastOk: 0, failingSince: 0, lastError: "",
   newAt: new Map(),         // hendelses-id -> når den kom (uthevet i 60 s)
-  alerts: [],               // varsler som er vist (for testene)
+  alerts: [],
+  tips: [], tipsAt: 0,       // odds og mine tips fra tips.json               // varsler som er vist (for testene)
   follow: load("ls.follow", { m: [], t: [] }),
 };
 function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }
@@ -76,6 +77,11 @@ const detailLoop = async () => {
   for (const id of ids) await detail(id);
 };
 
+async function loadTips() {
+  try { const r = await fetch("tips.json?t=" + Date.now(), { cache: "no-store" }); if (!r.ok) return;
+    const j = await r.json(); S.tips = Array.isArray(j.matches) ? j.matches : []; S.tipsAt = Date.parse(j.at) || 0; renderList(); renderDetail(); } catch {}
+}
+
 // ---------- varsler ----------
 function alertEvent(e, m, withScore) {
   const text = headline(e, withScore ? m : null), cls = e.kind === "var-cancel" || e.kind === "var" ? "var" : e.kind === "red" || e.kind === "pen-miss" ? "bad" : "";
@@ -117,8 +123,19 @@ const row = m => {
     <span class="st ${live ? "live" : ""}">${esc(statusText(m))}</span>
     <span class="teams"><div><span class="n">${esc(m.home.name)}</span></div><div><span class="n">${esc(m.away.name)}</span></div></span>
     <span class="sc"><div>${sc(m.home.score)}</div><div>${sc(m.away.score)}</div></span>
-    <button class="star" data-star="${esc(m.id)}" aria-pressed="${f}" aria-label="Følg kampen">${f ? "★" : "☆"}</button></div>`;
+    <button class="star" data-star="${esc(m.id)}" aria-pressed="${f}" aria-label="Følg kampen">${f ? "★" : "☆"}</button>${oddsRow(m)}</div>`;
 };
+
+const PICKS = [["h", "H", "1"], ["u", "U", "X"], ["b", "B", "2"]];
+const BET = { green: "🟢", yellow: "🟡", red: "" };
+function oddsRow(m, big) {
+  const t = findTip(S.tips, m); if (!t) return "";
+  const hit = tipHit(t, m), names = { H: t.hs || t.home, U: "Uavgjort", B: t.as || t.away };
+  const cells = PICKS.map(([k, P, lab]) => `<span class="o ${(t.pick || []).includes(P) ? "pick" : ""}">${big ? `<i>${esc(names[P])}</i>` : `<i>${lab}</i>`}<b>${esc(t[k] || "–")}</b></span>`).join("");
+  const res = hit === null ? "" : `<span class="hit ${hit ? "yes" : "no"}">${hit ? "✓ Tips inn" : "✕ Bom"}</span>`;
+  const bet = t.bet ? `<span class="bet">${BET[t.status] || ""} ${esc(t.bet)}</span>` : "";
+  return `<div class="odds ${big ? "big" : ""}">${cells}${res || bet}</div>`;
+}
 
 const ICON = { goal: ["goal", "⚽"], "pen-goal": ["goal", "P"], "own-goal": ["goal", "S"], yellow: ["yellow", ""], red: ["red", ""], var: ["var", "VAR"], "var-cancel": ["var", "VAR"], "pen-miss": ["miss", "✕"], sub: ["sub", "⇄"] };
 function evRow(e, m, fresh) {
@@ -132,6 +149,16 @@ function evRow(e, m, fresh) {
   if (e.kind === "pen-miss") sub = "Straffebom";
   if (e.kind === "sub") { main = "Inn: " + esc(e.player || "?"); sub = e.out ? "Ut: " + esc(e.out) : "Bytte"; }
   return `<li class="${cls} ${away ? "away" : ""} ${fresh ? "new" : ""}"><span class="min">${esc(e.minute)}</span><span class="ic">${ic}</span><span>${main}${sub ? `<small>${sub}</small>` : ""}</span></li>`;
+}
+
+function tipBox(m) {
+  const t = findTip(S.tips, m); if (!t) return "";
+  const mk = (t.markets || []).map(x => `<span class="mk">${esc(x.label)} <b>${esc(x.odds)}</b></span>`).join("");
+  const url = /^https:\/\/www\.norsk-tipping\.no\//.test(t.url || "") ? t.url : "";
+  return `<h3>Odds (Norsk Tipping) og mitt tips</h3>${oddsRow(m, true)}
+    <p class="tip">Mitt tips: <b>${esc(t.tip || "–")}</b>${t.bet ? ` · Bet: ${BET[t.status] || ""} ${esc(t.bet)}` : " · Ingen verdi-bet"}</p>
+    ${mk ? `<div class="mks">${mk}</div>` : ""}
+    ${url ? `<a class="nt" href="${esc(url)}" target="_blank" rel="noopener">Åpne på Oddsen</a>` : ""}`;
 }
 
 function renderDetail() {
@@ -148,6 +175,7 @@ function renderDetail() {
   box.innerHTML = `
     <div class="score"><span class="tn">${esc(m.home.name)}</span><span class="big">${sc(m.home.score)}–${sc(m.away.score)}</span><span class="tn">${esc(m.away.name)}</span>
       <span class="ss ${live ? "live" : ""}">${esc(m.state === "pre" ? "Ikke startet · " + hm(m.start) : m.state === "half" ? "Pause" : m.state === "in" ? "Pågår · " + m.clock : "Avsluttet")}</span></div>
+    ${tipBox(m)}
     <div class="fol">${fb("m", m.id, "Følg kampen")}${fb("t", m.home.id, m.home.short)}${fb("t", m.away.id, m.away.short)}</div>
     <h3>Hendelser</h3>
     ${d ? (d.events.length ? `<ul class="tl">${d.events.map(e => evRow(e, m, Date.now() - (S.newAt.get(e.id) || 0) < 60000)).join("")}</ul>` : `<div class="empty" style="padding:12px 0">Ingen hendelser ennå.</div>`) : m.state === "pre" ? `<div class="empty" style="padding:12px 0">Kampen har ikke startet.</div>` : `<div class="empty" style="padding:12px 0">Henter …</div>`}
@@ -171,12 +199,14 @@ FIL.forEach(([id, v]) => $(id).onclick = () => { S.filter = v; tab(FIL, v); rend
 DAYS.forEach(([id, v]) => $(id).onclick = () => { S.day = v; tab(DAYS, v); S.matches.clear(); renderList(); fullSweep(); });
 
 // ---------- start ----------
+loadTips(); setInterval(loadTips, 300000);
 fullSweep().then(detailLoop);
 setInterval(fullSweep, FULL_MS);
 setInterval(() => { if (S.failingSince) fullSweep(); }, 20000); // prøv oftere når kilden er nede
 setInterval(async () => { await liveSweep(); await detailLoop(); }, LIVE_MS);
 setInterval(renderBanner, 5000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) liveSweep().then(detailLoop); });
-S.run = () => fullSweep().then(detailLoop);
+S.run = () => loadTips(); setInterval(loadTips, 300000);
+fullSweep().then(detailLoop);
 window.__ls = S; // for testene
 }

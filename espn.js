@@ -31,6 +31,7 @@ export function parseScoreboard(json, lg, lgName) {
   return (Array.isArray(json?.events) ? json.events : []).map(e => {
     const comp = e.competitions?.[0] || {}, cs = comp.competitors || [], st = comp.status || e.status || {};
     const home = side(cs.find(c => c.homeAway === "home")), away = side(cs.find(c => c.homeAway === "away"));
+    if (stateOf(st) === "pre") home.score = away.score = null; // ESPN sender 0–0 før avspark
     return {
       id: String(e.id), lg, lgName, start: Date.parse(e.date), state: stateOf(st),
       clock: st.displayClock || "", detail: st.type?.shortDetail || "", statusName: st.type?.name || "",
@@ -112,3 +113,20 @@ export function headline(e, m) {
   }
 }
 export const NOTIFY = new Set(["goal", "pen-goal", "own-goal", "var-cancel", "var", "red", "pen-miss"]);
+
+// ---------- odds og tips (tips.json, samme data som widgeten) ----------
+const norm = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\b(fc|afc|cf|sc)\b/g, "").replace(/[^a-z0-9]/g, "");
+const sameDay = (a, b) => Math.abs(a - b) < 6 * 36e5;
+// Finner tipset til en ESPN-kamp: samme liga, hjemmelag som matcher, avspark innen 6 timer.
+export function findTip(tips, m) {
+  if (!Array.isArray(tips)) return null;
+  const h = norm(m.home.name), hs = norm(m.home.short);
+  return tips.find(t => t.lg === m.lg && sameDay(Date.parse(t.kickoff), m.start) &&
+    [norm(t.espn), norm(t.home)].some(x => x && (x === h || x === hs || h.includes(x) || x.includes(h)))) || null;
+}
+// Ble tipset riktig? H/U/B mot sluttresultatet. null før kampen er ferdig.
+export function tipHit(t, m) {
+  if (!t || m.state !== "post" || m.home.score === null) return null;
+  const r = m.home.score > m.away.score ? "H" : m.home.score < m.away.score ? "B" : "U";
+  return (t.pick || []).includes(r);
+}
