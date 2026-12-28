@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Live fotball</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Live fotball"><meta name="theme-color" content="#0e1621">
 <style>
 :root{color-scheme:dark;--bg:#0e1621;--panel:#16212f;--row:#1b2838;--line:#263547;--ink:#eef3f8;--dim:#8fa3b8;--live:#ff2d55;--goal:#2fd27a;--yellow:#f5c400;--red:#ff3b30;--var:#5aa9ff;--accent:#ff2d55}
 *{box-sizing:border-box;min-width:0}
@@ -97,6 +98,13 @@ h3{font-size:13px;color:var(--dim);margin:18px 0 8px;font-weight:700}
 .mt tr:not(.g) td{border-top-color:transparent}
 .mt .pos{color:var(--goal);font-weight:700}.mt .neg{color:var(--dim)}
 .ss b{font-variant-numeric:tabular-nums}
+html{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+a.m:active{background:#24364b}
+.pager{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin:0 0 8px}
+.pager .pos{color:var(--dim);font-variant-numeric:tabular-nums;margin-right:auto}
+.nb{display:grid;place-items:center;width:56px;height:56px;border-radius:14px;background:#2a3d55;color:#fff;font:700 34px/1 system-ui,sans-serif;text-decoration:none;user-select:none;transition:none}
+.nb:active,.nb.hit{background:var(--var);transform:scale(.94)}
+@media(max-width:899px){body.open .pager{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:9;margin:0;background:rgba(14,22,33,.92);padding:6px;border-radius:18px;box-shadow:0 4px 18px rgba(0,0,0,.5)}body.open .pager .pos{margin:0 6px 0 8px}}
 #toasts{position:fixed;right:16px;bottom:16px;display:grid;gap:8px;z-index:9;max-width:min(420px,calc(100vw - 32px))}
 .toast{background:#0b2a18;border-left:5px solid var(--goal);padding:12px 14px;border-radius:8px;box-shadow:0 6px 20px #0008;font-weight:600}
 .toast.bad{background:#2b0b0b;border-color:var(--red)}

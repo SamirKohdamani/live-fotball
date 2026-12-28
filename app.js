@@ -129,6 +129,8 @@ try { if (Notification.permission === "granted") $("notif").textContent = "Varsl
 // ---------- tegning: samlet i én frame, og bare det som er endret ----------
 let pending = false;
 function schedule() { if (pending) return; pending = true; requestAnimationFrame(() => { pending = false; const t0 = performance.now(); renderList(); renderDetail(); renderBanner(); (S.timing.render ||= []).push(+(performance.now() - t0).toFixed(1)); }); }
+// Tegner bare kampvisningen med en gang (brukes ved navigasjon); listen følger i neste frame.
+function renderNow() { const t0 = performance.now(); renderDetail(); (S.timing.detail ||= []).push(+(performance.now() - t0).toFixed(1)); }
 const setHTML = (el, html) => { if (el._h !== html) { el.innerHTML = html; el._h = html; } };
 
 function renderBanner() {
@@ -150,7 +152,9 @@ function renderList() {
   const groups = new Map();
   for (const m of ms.sort((a, b) => a.start - b.start)) { if (!groups.has(m.lgName)) groups.set(m.lgName, []); groups.get(m.lgName).push(m); }
   const order = LEAGUES.map(l => l[1]);
-  setHTML($("list"), [...groups].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([name, list]) => `<div class="lg"><h2>${esc(name)}</h2>${list.map(row).join("")}</div>`).join(""));
+  const sortedGroups = [...groups].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+  S.order = sortedGroups.flatMap(([, list]) => list.map(m => m.id));
+  setHTML($("list"), sortedGroups.map(([name, list]) => `<div class="lg"><h2>${esc(name)}</h2>${list.map(row).join("")}</div>`).join(""));
   for (const m of ms) if (m.flash) m.flash = "";
 }
 const row = m => {
@@ -218,6 +222,11 @@ function tipBox(m) {
     ${marketsBox(m, t)}`;
 }
 
+// Forrige/neste kamp i samme rekkefølge som listen, rundt i ring.
+const near = (id, d) => { const o = S.order || [], i = o.indexOf(id); return o.length > 1 && i >= 0 ? o[(i + d + o.length) % o.length] : null; };
+const nb = (d, m) => { const id = near(m.id, d); return id ? `<a class="nb" href="#m-${esc(id)}" data-go="${esc(id)}" aria-label="${d > 0 ? "Neste kamp" : "Forrige kamp"}">${d > 0 ? "›" : "‹"}</a>` : ""; };
+function go(d) { const id = near(S.sel, d); if (id) { flashNav(d); location.hash = "m-" + id; } }
+function flashNav(d) { const el = document.querySelector(`.pager .nb[aria-label="${d > 0 ? "Neste kamp" : "Forrige kamp"}"]`); if (el) { el.classList.add("hit"); setTimeout(() => el.classList.remove("hit"), 150); } }
 function renderDetail() {
   const m = find(S.sel), box = $("detail");
   document.body.classList.toggle("open", !!m);
@@ -233,6 +242,7 @@ function renderDetail() {
   const status = m.state === "pre" ? "Ikke startet · " + hm(m.start) : m.state === "half" ? "Pause" : m.state === "in" ? "LIVE" : "Avsluttet";
   setHTML(box, `
     <a class="back" href="#">← Alle kamper</a>
+    <nav class="pager" aria-label="Bytt kamp">${nb(-1, m)}<span class="pos">${S.order.indexOf(m.id) + 1} / ${S.order.length}</span>${nb(1, m)}</nav>
     <div class="score"><span class="tn">${esc(m.home.name)}</span><span class="big">${sc(m.home.score)}–${sc(m.away.score)}</span><span class="tn">${esc(m.away.name)}</span>
       <span class="ss ${live ? "live" : ""}">${esc(status)} ${m.state === "in" ? `<b data-clock="${esc(m.id)}">${esc(clockText(m))}</b>` : ""}</span></div>
     <div class="fol">${fb("m", m.id, "Følg kampen")}${fb("t", m.home.id, m.home.short)}${fb("t", m.away.id, m.away.short)}</div>
@@ -250,9 +260,24 @@ setInterval(() => { for (const el of document.querySelectorAll("[data-clock]")) 
 function route() {
   const id = (location.hash.match(/^#m-(\d+)$/) || [])[1] || null;
   S.sel = id; schedule();
-  if (id) { if (!S.details.has(id) || isLive(find(id) || {})) detail(id); if (innerWidth < 900) scrollTo(0, 0); }
+  if (id) { if (!S.details.has(id) || isLive(find(id) || {})) detail(id); if (innerWidth < 900) $("detail").scrollTo(0, 0);
+    // Forhåndslast nabokampene, så neste/forrige vises med en gang.
+    for (const n of [near(id, 1), near(id, -1)]) if (n && !S.details.has(n) && (find(n) || {}).state !== "pre") detail(n); }
+  else S.navT = 0;
+  if (S.navT) { const t0 = S.navT; S.navT = 0; requestAnimationFrame(() => (S.timing.nav = S.timing.nav || []).push(performance.now() - t0)); }
 }
 addEventListener("hashchange", route);
+// Tegn kampen straks ved trykk: ikke vent på hashchange-runden.
+document.addEventListener("click", e => { const a = e.target.closest("a[href^='#m-']"); if (!a || e.defaultPrevented || e.target.closest("[data-star]")) return;
+  e.preventDefault(); S.navT = performance.now(); if (location.hash !== a.getAttribute("href")) { history.pushState(null, "", a.getAttribute("href")); route(); renderNow(); } });
+addEventListener("popstate", route);
+// Sveip i kampvisningen: venstre = neste kamp, høyre = forrige. Piltaster på tastatur.
+let sw = null;
+$("detail").addEventListener("touchstart", e => { const t = e.touches[0]; sw = { x: t.clientX, y: t.clientY, t: Date.now() }; }, { passive: true });
+$("detail").addEventListener("touchend", e => { if (!sw || !S.sel) return; const t = e.changedTouches[0], dx = t.clientX - sw.x, dy = t.clientY - sw.y;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > 1.5 * Math.abs(dy) && Date.now() - sw.t < 600 && !e.target.closest(".scroll")) { S.navT = performance.now(); go(dx < 0 ? 1 : -1); } sw = null; }, { passive: true });
+addEventListener("keydown", e => { if (!S.sel || e.target.closest("input,textarea")) return;
+  if (e.key === "ArrowRight") { S.navT = performance.now(); go(1); } else if (e.key === "ArrowLeft") { S.navT = performance.now(); go(-1); } else if (e.key === "Escape") location.hash = ""; });
 $("list").addEventListener("click", e => {
   const star = e.target.closest("[data-star]");
   if (star) { e.preventDefault(); e.stopPropagation(); toggle("m", star.dataset.star); }

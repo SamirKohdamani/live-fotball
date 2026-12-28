@@ -142,8 +142,14 @@ const fact = n => { let f = 1; for (let i = 2; i <= n; i++) f *= i; return f; };
 const pois = (k, l) => Math.exp(-l) * l ** k / fact(k);
 const num = s => parseFloat(String(s ?? "").replace(",", "."));
 function grid(lh, la, max = 10) { const g = []; for (let i = 0; i <= max; i++) for (let j = 0; j <= max; j++) g.push([i, j, pois(i, lh) * pois(j, la)]); return g; }
+// Tilpasningen er dyr (~40 ms) og avhenger bare av oddsen: regn den ut én gang per oddssett.
+const FIT = new Map();
 export function fitLambdas(t) {
   const o = [num(t?.h), num(t?.u), num(t?.b)]; if (o.some(x => !(x > 1))) return null;
+  const key = o.join("|"); if (FIT.has(key)) return FIT.get(key);
+  const r = fitRaw(o); FIT.set(key, r); return r;
+}
+function fitRaw(o) {
   const inv = o.map(x => 1 / x), s = inv[0] + inv[1] + inv[2], P = inv.map(x => x / s);
   let best = null;
   for (let T = 1.2; T <= 4.6; T += 0.05) for (let sh = 0.12; sh <= 0.88; sh += 0.01) {
@@ -161,7 +167,7 @@ export function liveMarkets(t, m, reds = { home: 0, away: 0 }) {
   const left = Math.max(0, (95 - played) / 95);
   const adj = (mine, theirs) => (0.7 ** mine) * (1.2 ** theirs);
   const lh = fit.lh * left * adj(reds.home, reds.away), la = fit.la * left * adj(reds.away, reds.home);
-  const H = m.home.score ?? 0, A = m.away.score ?? 0;
+  const H = Number(m.home.score) || 0, A = Number(m.away.score) || 0; // ESPN gir stillingen som tekst
   const P = { H: 0, U: 0, B: 0, btts: 0, o15: 0, o25: 0, o35: 0 };
   for (const [i, j, p] of grid(lh, la)) {
     const h = H + i, a = A + j, g = h + a;

@@ -39,3 +39,33 @@ ESPN har ingen åpen WebSocket- eller SSE-strøm, og GitHub Pages kan bare lever
 - Underveis i kampen bruker den gjenstående tid, stillingen og røde kort.
 - Den gir sannsynlighet, rettferdig odds og risiko for kampresultat, dobbelsjanse, begge lag scorer, over/under 1,5/2,5/3,5 og neste mål.
 - Verdi regnes bare ut med Norsk Tippings odds før avspark. Live-odds hentes ikke, og verdi vises aldri med gamle odds.
+
+## Runde 2: hakking og navigasjon
+
+Testoppsett:
+- Mobil, 390 px, med berøring.
+- Google Fonts svarer etter 800 ms.
+- Live-poll går med nye mål underveis.
+- Først 10 åpninger fra listen, så 30 raske bytter med neste-knappen.
+
+| Måling | Før | Etter |
+|---|---|---|
+| Første tegning (FCP) | 868 ms | **32 ms** |
+| Trykk i listen til kampen vises (median / maks) | 66 / 99 ms | **32 / 46 ms** |
+| Neste-kamp-knapp (median / maks, 31 trykk) | fantes ikke | **33 / 33 ms** |
+| Sveip mellom kamper | fantes ikke | virker |
+| Lange oppgaver (frys over 50 ms) | ja, opptil 50–67 ms ved hver live-oppdatering | **0** |
+| Tegning per oppdatering (maks) | 46 ms | **2 ms** |
+| Riktig stilling etter 30 bytter og 3 nye mål | – | ja |
+
+Årsaker:
+1. **Modellen ble regnet ut på nytt ved hver tegning.** Markedsmodellen tilpasset oddsen på nytt hver gang kampen ble tegnet, altså hvert 5. sekund. Det tok rundt 50 ms og ga hakking. Nå regnes den ut én gang per oddssett (0,03 ms fra hurtigbuffer).
+2. **Google Fonts blokkerte første tegning.** Fontene lastes nå uten å stoppe siden.
+3. **Navigasjonen ventet på en runde i nettleseren.** Den gikk via `hashchange` og så neste frame. Nå tegnes kampvisningen direkte ved trykk.
+4. **Ekstra:** Stillingen leses nå alltid som et tall i modellen, siden ESPN leverer den som tekst. Hvis tekst slapp gjennom, ble målene slått sammen som tekst i stedet for lagt sammen.
+
+Ny navigasjon:
+- Knapper på 56 × 56 px for ‹ forrige og neste › kamp, nederst til høyre på mobil, med teller «3 / 12».
+- Knappene gir synlig respons straks de trykkes.
+- Sveip til venstre eller høyre i kampvisningen bytter kamp. Piltastene virker også.
+- Nabokampene forhåndslastes.
