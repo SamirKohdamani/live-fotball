@@ -34,8 +34,11 @@ export function parseScoreboard(json, lg, lgName) {
     if (stateOf(st) === "pre") home.score = away.score = null; // ESPN sender 0–0 før avspark
     return {
       id: String(e.id), lg, lgName, start: Date.parse(e.date), state: stateOf(st),
-      clock: st.displayClock || "", detail: st.type?.shortDetail || "", statusName: st.type?.name || "",
+      clock: st.displayClock || "", clockSec: Number(st.clock) || 0, period: Number(st.period) || 0, detail: st.type?.shortDetail || "", statusName: st.type?.name || "",
       home, away,
+      // Mål og kort fra scoreboard: brukes til å se at noe har skjedd uten å hente hele kampsiden.
+      sig: (comp.details || []).length,
+      reds: { home: (comp.details || []).filter(d => d.redCard && String(d.team?.id) === home.id).length, away: (comp.details || []).filter(d => d.redCard && String(d.team?.id) === away.id).length },
     };
   });
 }
@@ -130,3 +133,47 @@ export function tipHit(t, m) {
   const r = m.home.score > m.away.score ? "H" : m.home.score < m.away.score ? "B" : "U";
   return (t.pick || []).includes(r);
 }
+
+// ---------- kampmodell (Poisson) for live-sannsynligheter ----------
+// Forventede mål for hvert lag tilpasses Norsk Tippings H/U/B-odds før kampen (marginen fjernes).
+// Underveis: gjenstående forventede mål = lambda × gjenstående andel av ca. 95 minutter, pluss stillingen nå.
+// Rødt kort: laget som får det, scorer 30 % mindre, motstanderen 20 % mer for resten av kampen.
+const fact = n => { let f = 1; for (let i = 2; i <= n; i++) f *= i; return f; };
+const pois = (k, l) => Math.exp(-l) * l ** k / fact(k);
+const num = s => parseFloat(String(s ?? "").replace(",", "."));
+function grid(lh, la, max = 10) { const g = []; for (let i = 0; i <= max; i++) for (let j = 0; j <= max; j++) g.push([i, j, pois(i, lh) * pois(j, la)]); return g; }
+export function fitLambdas(t) {
+  const o = [num(t?.h), num(t?.u), num(t?.b)]; if (o.some(x => !(x > 1))) return null;
+  const inv = o.map(x => 1 / x), s = inv[0] + inv[1] + inv[2], P = inv.map(x => x / s);
+  let best = null;
+  for (let T = 1.2; T <= 4.6; T += 0.05) for (let sh = 0.12; sh <= 0.88; sh += 0.01) {
+    const lh = T * sh, la = T * (1 - sh); let h = 0, d = 0, a = 0;
+    for (const [i, j, p] of grid(lh, la, 8)) i > j ? h += p : i === j ? d += p : a += p;
+    const err = (h - P[0]) ** 2 + (d - P[1]) ** 2 + (a - P[2]) ** 2;
+    if (!best || err < best.err) best = { err, lh, la };
+  }
+  return { lh: best.lh, la: best.la, market: P };
+}
+// Minutter spilt ut fra ESPN-klokken (sekunder).
+export function liveMarkets(t, m, reds = { home: 0, away: 0 }) {
+  const fit = fitLambdas(t); if (!fit) return null;
+  const played = m.state === "pre" ? 0 : m.state === "post" ? 95 : Math.min(94, (m.clockSec || 0) / 60);
+  const left = Math.max(0, (95 - played) / 95);
+  const adj = (mine, theirs) => (0.7 ** mine) * (1.2 ** theirs);
+  const lh = fit.lh * left * adj(reds.home, reds.away), la = fit.la * left * adj(reds.away, reds.home);
+  const H = m.home.score ?? 0, A = m.away.score ?? 0;
+  const P = { H: 0, U: 0, B: 0, btts: 0, o15: 0, o25: 0, o35: 0 };
+  for (const [i, j, p] of grid(lh, la)) {
+    const h = H + i, a = A + j, g = h + a;
+    h > a ? P.H += p : h === a ? P.U += p : P.B += p;
+    if (h > 0 && a > 0) P.btts += p;
+    if (g > 1.5) P.o15 += p; if (g > 2.5) P.o25 += p; if (g > 3.5) P.o35 += p;
+  }
+  const tot = lh + la, none = Math.exp(-tot);
+  P.nextH = tot ? (1 - none) * lh / tot : 0; P.nextB = tot ? (1 - none) * la / tot : 0; P.nextNone = none;
+  P["1X"] = P.H + P.U; P.X2 = P.U + P.B; P["12"] = P.H + P.B;
+  return { P, lh, la, played, market: fit.market };
+}
+// Verdi = sannsynlighet × odds − 1. Bare når oddsen er fersk (før avspark); ellers null.
+export const valueOf = (p, odds) => { const o = num(odds); return o > 1 ? p * o - 1 : null; };
+export const riskOf = p => p >= 0.7 ? "lav" : p >= 0.5 ? "moderat" : p >= 0.3 ? "høy" : "svært høy";
